@@ -11,6 +11,7 @@ set -e
 
 DRIVE="${DRIVE_DIR:-/content/drive/MyDrive/cmva_gs}"
 N="${N:-100}"
+COT="${COT:-0}"   # COT=1 -> evaluate the Chain-of-Thought aggregator (CoT-CA)
 
 cd /content
 pip -q install transformers==5.0.0 trl==0.11.4 peft==0.22.0 datasets accelerate evaluate rouge-score scikit-learn beautifulsoup4 sentencepiece
@@ -39,9 +40,15 @@ else
 fi
 wc -l data/prepared/mic/test100.jsonl
 
-echo "===== ROUGE on MIC (PT base + CMVA-GS plain aggregator) ====="
-python3 src/eval_rouge_mic.py --mic_test data/prepared/mic/test100.jsonl --n "$N"
-
-# persist the result json to Drive
-cp -f results/rouge_mic.json "$DRIVE/rouge_mic.json" 2>/dev/null || true
+if [ "$COT" = "1" ]; then
+  [ -d models/aggregator_cot ] || { [ -d "$DRIVE/aggregator_cot" ] && cp -ru "$DRIVE/aggregator_cot" models/aggregator_cot || { echo "NO aggregator_cot on Drive"; exit 1; }; }
+  echo "===== ROUGE on MIC (PT base + CoT-CA aggregator) ====="
+  python3 src/eval_rouge_mic.py --mic_test data/prepared/mic/test100.jsonl --n "$N" \
+          --cot --agg_dir models/aggregator_cot --label CoT-CA --out results/rouge_mic_cot.json
+  cp -f results/rouge_mic_cot.json "$DRIVE/rouge_mic_cot.json" 2>/dev/null || true
+else
+  echo "===== ROUGE on MIC (PT base + CMVA-GS plain aggregator) ====="
+  python3 src/eval_rouge_mic.py --mic_test data/prepared/mic/test100.jsonl --n "$N"
+  cp -f results/rouge_mic.json "$DRIVE/rouge_mic.json" 2>/dev/null || true
+fi
 echo "===== MIC ROUGE DONE ====="
