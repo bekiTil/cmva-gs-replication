@@ -38,7 +38,11 @@ notify() {  # $1 = message; no-op unless NTFY_TOPIC set
 }
 trap 'notify "FAILED (a stage errored) -- re-run the cell to resume"' ERR
 
-echo "===== [0/9] restore checkpoints from Drive ====="
+echo "===== [0/9] MIC-only clean + restore MIC checkpoints from Drive ====="
+# Wipe any local models/data from a prior (e.g. SocialChem) run in this session, so
+# we never reuse non-MIC models. The source of truth for resume is $DRIVE (cmva_gs_mic).
+rm -rf models/reward models/agents models/aggregator models/aggregator_cot data/prepared
+mkdir -p models data/prepared/candidates data/prepared/mic
 [ -d "$DRIVE/reward" ]         && cp -ru "$DRIVE/reward"         models/reward         || true
 [ -d "$DRIVE/agents" ]         && cp -ru "$DRIVE/agents"         models/agents         || true
 [ -d "$DRIVE/aggregator" ]     && cp -ru "$DRIVE/aggregator"     models/aggregator     || true
