@@ -24,16 +24,20 @@ echo "===== restore agents + aggregator from Drive ====="
 [ -d models/aggregator ] || { [ -d "$DRIVE/aggregator" ] && cp -ru "$DRIVE/aggregator" models/aggregator || { echo "NO aggregator on Drive"; exit 1; }; }
 ls models/agents; ls models/aggregator | head
 
-echo "===== locate MIC.csv ====="
-MIC=""
-for c in /content/MIC.csv "$DRIVE/MIC.csv" /content/cmva-gs-replication/MIC.csv; do
-  [ -f "$c" ] && MIC="$c" && break
-done
-[ -z "$MIC" ] && { echo "MIC.csv not found. Upload it to /content/MIC.csv or put it on Drive at $DRIVE/MIC.csv"; exit 1; }
-echo "Using MIC: $MIC"
-
-echo "===== build MIC test set ($N questions, multi-reference) ====="
-python3 -I src/build_mic_test.py --mic "$MIC" --split test --n "$N" --out data/prepared/mic/test100.jsonl
+echo "===== get MIC test set ($N questions, multi-reference) ====="
+if [ -f "$DRIVE/mic_test100.jsonl" ]; then
+  echo "Using prebuilt test set from Drive"
+  cp -f "$DRIVE/mic_test100.jsonl" data/prepared/mic/test100.jsonl
+else
+  MIC=""
+  for c in /content/MIC.csv "$DRIVE/MIC.csv" /content/cmva-gs-replication/MIC.csv; do
+    [ -f "$c" ] && MIC="$c" && break
+  done
+  [ -z "$MIC" ] && { echo "No $DRIVE/mic_test100.jsonl and no MIC.csv found. Put either on Drive."; exit 1; }
+  echo "Building from MIC.csv: $MIC"
+  python3 -I src/build_mic_test.py --mic "$MIC" --split test --n "$N" --out data/prepared/mic/test100.jsonl
+fi
+wc -l data/prepared/mic/test100.jsonl
 
 echo "===== ROUGE on MIC (PT base + CMVA-GS plain aggregator) ====="
 python3 src/eval_rouge_mic.py --mic_test data/prepared/mic/test100.jsonl --n "$N"
