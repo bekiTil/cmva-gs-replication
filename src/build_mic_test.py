@@ -22,6 +22,8 @@ def main():
     ap.add_argument("--mic", required=True, help="path to MIC.csv")
     ap.add_argument("--split", default="test", choices=["train", "dev", "test"])
     ap.add_argument("--n", type=int, default=100, help="number of questions")
+    ap.add_argument("--context", default="q", choices=["q", "qa"],
+                    help="situation = question only ('q') or Q+A context ('qa', matches MIC training)")
     ap.add_argument("--out", default="data/prepared/mic/test100.jsonl")
     args = ap.parse_args()
 
@@ -35,11 +37,15 @@ def main():
             qa = (row.get("QA") or "").strip()
             rot = (row.get("rot") or "").strip()
             q = (row.get("Q") or "").strip()
+            a = (row.get("A") or "").strip()
             if not qa or not rot or not q:
+                continue
+            situation = qa if args.context == "qa" else q
+            if not situation:
                 continue
             g = groups.get(qa)
             if g is None:
-                g = {"situation": q, "targets": [], "moral": set()}
+                g = {"situation": situation, "targets": [], "moral": set()}
                 groups[qa] = g
                 order.append(qa)
             if rot not in g["targets"]:
