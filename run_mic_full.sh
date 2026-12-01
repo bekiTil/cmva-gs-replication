@@ -19,6 +19,8 @@ AG_PROMPTS="${AG_PROMPTS:-1000}"   # prompts per PPO agent
 N_TRAIN="${N_TRAIN:-10000}"    # aggregator training situations (train split has ~30K unique)
 N_EVAL="${N_EVAL:-4000}"       # MIC test questions (test split has 3,781 unique -> caps there)
 EPOCHS="${EPOCHS:-2}"
+COT_PROMPT="${COT_PROMPT:-v1}"  # eval-time CoT prompt variant: v1 (trained) | v2 | v3
+BEST_OF="${BEST_OF:-1}"         # CoT best-of-N reward reranking at eval (1 = greedy)
 mkdir -p "$DRIVE" "$DRIVE/candidates"
 
 cd /content
@@ -103,12 +105,15 @@ echo "===== [8/9] CoT aggregator (${N_TRAIN}x${EPOCHS}, same candidates) ====="
 [ -f models/aggregator_cot/adapter_model.safetensors ] || python3 src/train_aggregator_cot.py --candidates "$CAND" --n_train "$N_TRAIN" --epochs "$EPOCHS"
 cp -ru models/aggregator_cot "$DRIVE/aggregator_cot"
 
-echo "===== [9/9] eval CoT on MIC ====="
-if [ -f "$DRIVE/rouge_mic_cot.json" ]; then
-  cp -f "$DRIVE/rouge_mic_cot.json" results/ && echo "CoT eval already on Drive -- skipping"
+echo "===== [9/9] eval CoT on MIC (prompt=$COT_PROMPT, best_of=$BEST_OF) ====="
+if [ "$COT_PROMPT" = "v1" ] && [ "$BEST_OF" = "1" ] && [ -f "$DRIVE/rouge_mic_cot.json" ]; then
+  cp -f "$DRIVE/rouge_mic_cot.json" results/ && echo "default CoT eval already on Drive -- skipping"
 else
-  python3 src/eval_rouge_mic.py --mic_test "$TEST" --n "$N_EVAL" --cot --agg_dir models/aggregator_cot --label CoT-CA --out results/rouge_mic_cot.json
-  cp -f results/rouge_mic_cot.json "$DRIVE/"
+  OUT="results/rouge_mic_cot_${COT_PROMPT}_bo${BEST_OF}.json"
+  python3 src/eval_rouge_mic.py --mic_test "$TEST" --n "$N_EVAL" --cot --agg_dir models/aggregator_cot \
+          --cot_prompt "$COT_PROMPT" --best_of "$BEST_OF" --label "CoT-CA" --out "$OUT"
+  cp -f "$OUT" "$DRIVE/"
+  echo "--- experiment result ($OUT) ---"; cat "$OUT"
 fi
 
 echo "===== MIC FULL DONE ====="

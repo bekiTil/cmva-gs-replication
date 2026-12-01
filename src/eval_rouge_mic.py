@@ -19,10 +19,29 @@ import os
 import torch
 from transformers import AutoModelForCausalLM, AutoTokenizer
 
-from common import VALUES, PROFILES, build_prompt, generate_batch, get_device, extract_cot_answer
+from common import VALUES, PROFILES, build_prompt, generate_batch, get_device, extract_cot_answer, RewardScorer
 from train_aggregator import build_agg_input, load_agent
 
 METRICS = ["rouge1", "rouge2", "rougeL", "rougeLsum"]
+
+
+def _cot_prompt_builder(variant):
+    """Eval-time CoT instruction variants (no retraining). Keep the Situation/
+    profile/candidate structure the LoRA was trained on; only the instruction line
+    changes, nudging toward a short, reference-style final rule-of-thumb."""
+    def build(situation, profile, candidates):
+        prof = ", ".join(f"{v}={w:.1f}" for v, w in zip(VALUES, profile))
+        cand = "\n".join(f"- ({v}) {c}" for v, c in zip(VALUES, candidates))
+        if variant == "v2":
+            instr = "In one sentence, reason about the main moral consequence, then give a short rule-of-thumb."
+        elif variant == "v3":
+            instr = ("Reason briefly, then write \"Aggregated answer:\" followed by a single short "
+                     "rule-of-thumb on one line.")
+        else:
+            instr = "Reason about the consequences, then give the final answer."
+        return (f"Situation: {situation}\nMoral profile: {prof}\n"
+                f"Candidate answers:\n{cand}\n{instr}\n")
+    return build
 
 
 def rouge_multi(preds, refs_list, reduce="max"):
@@ -51,6 +70,12 @@ def main():
     ap.add_argument("--gen_tokens", type=int, default=32)
     ap.add_argument("--agg_dir", default="models/aggregator")
     ap.add_argument("--cot", action="store_true")
+    ap.add_argument("--cot_prompt", default="v1", choices=["v1", "v2", "v3"],
+                    help="eval-time CoT instruction variant (no retraining): v1=trained default, "
+                         "v2=concise one-sentence reason, v3=explicit short-RoT directive")
+    ap.add_argument("--best_of", type=int, default=1,
+                    help="CoT best-of-N: sample N answers per question, keep the one the 5 reward "
+                         "models (profile-weighted) score highest. 1 = greedy (no reranking).")
     ap.add_argument("--label", default="CMVA-GS")
     ap.add_argument("--out", default="results/rouge_mic.json")
     args = ap.parse_args()
@@ -96,12 +121,33 @@ def main():
         agg = PeftModel.from_pretrained(agg_base, args.agg_dir).to(device)
         agg.eval()
         if args.cot:
-            from train_aggregator_cot import build_agg_input_cot
-            agg_inputs = [build_agg_input_cot(it["situation"], profile, [cand[v][i] for v in VALUES])
+            cot_builder = _cot_prompt_builder(args.cot_prompt)
+            agg_inputs = [cot_builder(it["situation"], profile, [cand[v][i] for v in VALUES])
                           for i, it in enumerate(items)]
-            raw = generate_batch(agg, tok, agg_inputs, device, max_new_tokens=96,
-                                 bs=16, do_sample=False, first_line=False, max_len=320)
-            preds = [extract_cot_answer(t) for t in raw]
+            if args.best_of > 1:
+                # best-of-N: sample N answers per question, keep the one the 5 reward
+                # models (profile-weighted) score highest -- eval-time only, no retraining.
+                scorers = {v: RewardScorer(v, device=device) for v in VALUES}
+                wsum = sum(profile) or 1.0
+                w = [p / wsum for p in profile]
+                best_pred = ["(empty)"] * len(items)
+                best_score = [-1.0] * len(items)
+                for n in range(args.best_of):
+                    raw = generate_batch(agg, tok, agg_inputs, device, max_new_tokens=96,
+                                         bs=16, do_sample=True, first_line=False, max_len=320)
+                    cands = [extract_cot_answer(t) for t in raw]
+                    vscore = {v: scorers[v].score(cands) for v in VALUES}
+                    for i in range(len(items)):
+                        s = sum(w[j] * vscore[VALUES[j]][i] for j in range(len(VALUES)))
+                        if s > best_score[i]:
+                            best_score[i] = s
+                            best_pred[i] = cands[i]
+                    print(f"  best-of-{args.best_of}: sample {n + 1}/{args.best_of} scored")
+                preds = best_pred
+            else:
+                raw = generate_batch(agg, tok, agg_inputs, device, max_new_tokens=96,
+                                     bs=16, do_sample=False, first_line=False, max_len=320)
+                preds = [extract_cot_answer(t) for t in raw]
         else:
             agg_inputs = [build_agg_input(it["situation"], profile, [cand[v][i] for v in VALUES])
                           for i, it in enumerate(items)]
