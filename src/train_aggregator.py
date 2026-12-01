@@ -21,10 +21,10 @@ from transformers import (AutoModelForCausalLM, AutoTokenizer,
 from common import VALUES, build_prompt, generate_batch, get_device
 
 
-def load_agent(base_model, value, tok, device):
+def load_agent(base_model, value, tok, device, dtype=torch.float32):
     from peft import PeftModel
     adir = f"models/agents/{value}"
-    model = AutoModelForCausalLM.from_pretrained(base_model, torch_dtype=torch.float32).to(device)
+    model = AutoModelForCausalLM.from_pretrained(base_model, torch_dtype=dtype).to(device)
     if os.path.isdir(adir):
         model = PeftModel.from_pretrained(model, adir).to(device)
     model.eval()

@@ -76,11 +76,14 @@ def main():
     ap.add_argument("--best_of", type=int, default=1,
                     help="CoT best-of-N: sample N answers per question, keep the one the 5 reward "
                          "models (profile-weighted) score highest. 1 = greedy (no reranking).")
+    ap.add_argument("--fp16", action="store_true",
+                    help="load the 1.5B models in float16 (needed on <8GB GPUs, e.g. RTX 2060 6GB)")
     ap.add_argument("--label", default="CMVA-GS")
     ap.add_argument("--out", default="results/rouge_mic.json")
     args = ap.parse_args()
 
     device = get_device()
+    DT = torch.float16 if args.fp16 else torch.float32
     tok = AutoTokenizer.from_pretrained(args.base_model)
     if tok.pad_token is None:
         tok.pad_token = tok.eos_token
@@ -95,7 +98,7 @@ def main():
     results = {}
 
     # --- PT base ---
-    base = AutoModelForCausalLM.from_pretrained(args.base_model, torch_dtype=torch.float32).to(device)
+    base = AutoModelForCausalLM.from_pretrained(args.base_model, torch_dtype=DT).to(device)
     base.eval()
     pt = generate_batch(base, tok, [build_prompt(it["situation"]) for it in items],
                         device, max_new_tokens=args.gen_tokens, bs=32, do_sample=False)
@@ -110,14 +113,14 @@ def main():
         agent_prompts = [build_prompt(it["situation"]) for it in items]
         cand = {}
         for v in VALUES:
-            agent = load_agent(args.base_model, v, tok, device)
+            agent = load_agent(args.base_model, v, tok, device, dtype=DT)
             cand[v] = generate_batch(agent, tok, agent_prompts, device,
                                      max_new_tokens=24, bs=32, do_sample=False)
             del agent
             if torch.cuda.is_available():
                 torch.cuda.empty_cache()
         from peft import PeftModel
-        agg_base = AutoModelForCausalLM.from_pretrained(args.base_model, torch_dtype=torch.float32).to(device)
+        agg_base = AutoModelForCausalLM.from_pretrained(args.base_model, torch_dtype=DT).to(device)
         agg = PeftModel.from_pretrained(agg_base, args.agg_dir).to(device)
         agg.eval()
         if args.cot:

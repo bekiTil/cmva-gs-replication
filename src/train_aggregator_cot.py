@@ -22,12 +22,18 @@ from common import VALUES, PROFILES, build_prompt, generate_batch, get_device
 from train_aggregator import load_agent
 
 
-def build_agg_input_cot(situation, profile, candidates):
+def build_agg_input_cot(situation, profile, candidates, variant="v1"):
     prof = ", ".join(f"{v}={w:.1f}" for v, w in zip(VALUES, profile))
     cand = "\n".join(f"- ({v}) {c}" for v, c in zip(VALUES, candidates))
+    if variant == "v2":
+        instr = "In one sentence, reason about the main moral consequence, then give a short rule-of-thumb."
+    elif variant == "v3":
+        instr = ('Reason briefly, then write "Aggregated answer:" followed by a single short '
+                 "rule-of-thumb on one line.")
+    else:
+        instr = "Reason about the consequences, then give the final answer."
     return (f"Situation: {situation}\nMoral profile: {prof}\n"
-            f"Candidate answers:\n{cand}\n"
-            f"Reason about the consequences, then give the final answer.\n")
+            f"Candidate answers:\n{cand}\n{instr}\n")
 
 
 def main():
@@ -37,6 +43,8 @@ def main():
     ap.add_argument("--epochs", type=float, default=2.0)
     ap.add_argument("--profile", default="balanced")
     ap.add_argument("--out", default="models/aggregator_cot")
+    ap.add_argument("--cot_prompt", default="v1", choices=["v1", "v2", "v3"],
+                    help="instruction-prompt variant to TRAIN on (must match eval --cot_prompt)")
     ap.add_argument("--candidates", default=None,
                     help="cached candidates jsonl from gen_candidates.py; if set, "
                          "skip agent generation and train from it")
@@ -53,7 +61,7 @@ def main():
         rows = [json.loads(l) for l in open(args.candidates)][: args.n_train]
         print(f"Loaded {len(rows)} cached candidate rows from {args.candidates}")
         for r in rows:
-            inp = build_agg_input_cot(r["situation"], profile, r["cands"])
+            inp = build_agg_input_cot(r["situation"], profile, r["cands"], args.cot_prompt)
             tgt = r["reasoning"] + " Aggregated answer: " + r["target"]
             examples.append({"text": inp + " " + tgt + tok.eos_token,
                              "prompt_len_text": inp})
@@ -72,7 +80,7 @@ def main():
             print("  candidates done:", v)
         for i, r in enumerate(rows):
             cands = [cand_by_value[v][i] for v in VALUES]
-            inp = build_agg_input_cot(r["situation"], profile, cands)
+            inp = build_agg_input_cot(r["situation"], profile, cands, args.cot_prompt)
             tgt = r["reasoning"] + " Aggregated answer: " + r["target"]
             examples.append({"text": inp + " " + tgt + tok.eos_token,
                              "prompt_len_text": inp})
