@@ -44,9 +44,17 @@ echo "===== [0/9] MIC-only clean + restore MIC checkpoints from Drive ====="
 rm -rf models/reward models/agents models/aggregator models/aggregator_cot data/prepared
 mkdir -p models data/prepared/candidates data/prepared/mic
 [ -d "$DRIVE/reward" ]         && cp -ru "$DRIVE/reward"         models/reward         || true
-[ -d "$DRIVE/agents" ]         && cp -ru "$DRIVE/agents"         models/agents         || true
 [ -d "$DRIVE/aggregator" ]     && cp -ru "$DRIVE/aggregator"     models/aggregator     || true
 [ -d "$DRIVE/aggregator_cot" ] && cp -ru "$DRIVE/aggregator_cot" models/aggregator_cot || true
+# agents: copy CONTENTS (not the folder) and un-nest a legacy agents/agents/ from an older cp bug
+if [ -d "$DRIVE/agents" ]; then
+  mkdir -p models/agents
+  cp -ru "$DRIVE/agents/." models/agents/ 2>/dev/null || true
+  if [ -d models/agents/agents ]; then
+    cp -ru models/agents/agents/. models/agents/ 2>/dev/null || true
+    rm -rf models/agents/agents
+  fi
+fi
 
 echo "===== [1/9] MIC data prep (reward/prompts/pairs/cot) ====="
 MIC=""
@@ -62,10 +70,11 @@ echo "===== [2/9] reward models ====="
 cp -ru models/reward "$DRIVE/reward"; notify "[2/9] reward models done"
 
 echo "===== [3/9] 5 PPO moral agents (steps=$STEPS) ====="
+mkdir -p "$DRIVE/agents"
 for v in care fairness authority sanctity loyalty; do
-  [ -d models/agents/$v ] || { python3 src/train_ppo_agent.py --value "$v" --steps "$STEPS" --n_prompts "$AG_PROMPTS"; cp -ru models/agents "$DRIVE/agents"; }
+  [ -d models/agents/$v ] || { python3 src/train_ppo_agent.py --value "$v" --steps "$STEPS" --n_prompts "$AG_PROMPTS"; cp -ru models/agents/. "$DRIVE/agents/"; }
 done
-cp -ru models/agents "$DRIVE/agents"; notify "[3/9] agents done"
+cp -ru models/agents/. "$DRIVE/agents/"; notify "[3/9] agents done"
 
 echo "===== [4/9] cache $N_TRAIN candidates (incremental onto Drive) ====="
 CAND="$DRIVE/candidates/train.jsonl"
@@ -83,16 +92,24 @@ cp -f "$TEST" "$DRIVE/mic_test_eval.jsonl" 2>/dev/null || true
 wc -l "$TEST"
 
 echo "===== [7/9] eval PLAIN on MIC ====="
-python3 src/eval_rouge_mic.py --mic_test "$TEST" --n "$N_EVAL" --out results/rouge_mic_plain.json
-cp -f results/rouge_mic_plain.json "$DRIVE/"; notify "[7/9] PLAIN eval done"
+if [ -f "$DRIVE/rouge_mic_plain.json" ]; then
+  cp -f "$DRIVE/rouge_mic_plain.json" results/ && echo "PLAIN eval already on Drive -- skipping"
+else
+  python3 src/eval_rouge_mic.py --mic_test "$TEST" --n "$N_EVAL" --out results/rouge_mic_plain.json
+  cp -f results/rouge_mic_plain.json "$DRIVE/"; notify "[7/9] PLAIN eval done"
+fi
 
 echo "===== [8/9] CoT aggregator (${N_TRAIN}x${EPOCHS}, same candidates) ====="
 [ -f models/aggregator_cot/adapter_model.safetensors ] || python3 src/train_aggregator_cot.py --candidates "$CAND" --n_train "$N_TRAIN" --epochs "$EPOCHS"
 cp -ru models/aggregator_cot "$DRIVE/aggregator_cot"
 
 echo "===== [9/9] eval CoT on MIC ====="
-python3 src/eval_rouge_mic.py --mic_test "$TEST" --n "$N_EVAL" --cot --agg_dir models/aggregator_cot --label CoT-CA --out results/rouge_mic_cot.json
-cp -f results/rouge_mic_cot.json "$DRIVE/"
+if [ -f "$DRIVE/rouge_mic_cot.json" ]; then
+  cp -f "$DRIVE/rouge_mic_cot.json" results/ && echo "CoT eval already on Drive -- skipping"
+else
+  python3 src/eval_rouge_mic.py --mic_test "$TEST" --n "$N_EVAL" --cot --agg_dir models/aggregator_cot --label CoT-CA --out results/rouge_mic_cot.json
+  cp -f results/rouge_mic_cot.json "$DRIVE/"
+fi
 
 echo "===== MIC FULL DONE ====="
 echo "--- PLAIN ---"; cat results/rouge_mic_plain.json
