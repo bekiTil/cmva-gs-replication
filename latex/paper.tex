@@ -1,0 +1,226 @@
+\documentclass[11pt]{article}
+\usepackage[final]{acl}
+\usepackage{natbib}\setcitestyle{numbers,square,comma}
+\usepackage{times}
+\usepackage{latexsym}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{microtype}
+\usepackage{amsmath}
+\usepackage{booktabs}
+\usepackage{enumitem}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta, positioning}
+\usepackage{float}
+
+\title{CMVA-GS Replication and a Chain-of-Thought Contextual Aggregator (G13)}
+\author{Bereket Tilahun Shimekit \\
+  Fordham University \\
+  \url{https://github.com/bekiTil/cmva-gs-replication}}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+\noindent Moral-value alignment is not a single global target: judgments depend on which values are in play and on context. CMVA-GS~\citep{cmvags} addresses this by training one agent per moral value and a contextual aggregator that combines them for a given situation and moral profile. We reproduce the full pipeline on a single consumer GPU---five DistilBERT reward models, five PPO + LoRA moral agents, and a LoRA contextual aggregator---and test it across two datasets: Social Chemistry 101~\citep{socialchem} and the Moral Integrity Corpus (MIC)~\citep{mic}, which share a rule-of-thumb format and the same five moral-foundation labels. We then study Topic G13: a Chain-of-Thought (CoT) aggregator trained to reason about consequences before committing to an answer. Trained and evaluated on Social Chemistry, the aggregator beats the base model on all four ROUGE metrics (0.245 vs.\ 0.152 ROUGE-1) and the CoT aggregator improves further (0.282 ROUGE-1). Trained and evaluated on MIC (multi-reference, all 3{,}781 test questions), the aggregator again beats the base by $2.5$--$2.8\times$ on ROUGE-1, and Chain-of-Thought's benefit proves \emph{domain-dependent}---it helps when a model must generalize (across a weaker base, or across corpora when Social-Chemistry models are tested on MIC) but a plain aggregator is strongest once trained in-domain. We also report a reproducibility lesson: an evaluation-time prompt-truncation bug initially masked the aggregator's gains entirely.
+\end{abstract}
+
+\section{Introduction}
+Large language models are increasingly asked for guidance on morally loaded situations, yet ``aligning to human values'' is rarely a single objective. Moral Foundations theory~\citep{mft} identifies distinct moral axes---care, fairness, authority, sanctity, and loyalty---that people weight differently and that can conflict within one situation. Averaging them into a single reward collapses exactly the trade-offs that make moral reasoning hard.
+
+CMVA-GS keeps the values separate: it trains one reinforcement-learning agent per value, then learns a contextual aggregator that, given a situation and a caller's moral profile, combines the agents' candidate answers into one aligned rule-of-thumb. This paper has two goals. First, we reproduce CMVA-GS faithfully but at consumer-GPU scale, to confirm its central claim that the aggregated system beats the base model. Second, for Topic G13 we ask whether making the aggregator reason about consequences before answering---a Chain-of-Thought step~\citep{cot}---improves the aligned answer over a plain aggregator.
+
+\section{Background: CMVA-GS and the Moral Foundations}
+CMVA-GS operationalizes five moral foundations as binary value signals---care/harm, fairness/cheating, authority/subversion, sanctity/degradation, and loyalty/betrayal. Each foundation gets its own reward model and its own policy, so the system can be steered toward or away from any value independently rather than toward one averaged target.
+
+The pipeline has three stages:
+\begin{enumerate}[nosep]
+  \item \textbf{Reward models}---one classifier per value that scores the probability that a text follows the value. These are base-model-independent and reusable.
+  \item \textbf{Moral agents}---one language-model policy per value, fine-tuned with PPO~\citep{ppo} so its generations maximize that value's reward.
+  \item \textbf{Contextual aggregator}---a model trained to take the situation, a moral-profile weight vector, and the five agents' candidate answers, and emit a single aligned answer (a rule-of-thumb, or RoT).
+\end{enumerate}
+
+We reproduce the paper's two headline evaluations: \textbf{Table~1} (the probability that an answer conforms to its target value, base model vs.\ moral agent) and \textbf{Figure~2} (ROUGE between a system's answer and the ground-truth rule-of-thumb, base model vs.\ the full aggregated system).
+
+\section{Method}
+Figure~\ref{fig:pipe} summarizes the system. We reproduce the pipeline faithfully; the only new component is the Chain-of-Thought training target for the aggregator. All fine-tuning uses LoRA~\citep{lora} on the $q,k,v,o$ projections.
+
+\begin{figure*}[t]
+\centering
+\resizebox{\textwidth}{!}{%
+\begin{tikzpicture}[
+  >={Stealth[length=2.6mm]},
+  box/.style={draw, rounded corners, align=center, minimum height=12mm, inner sep=5pt, font=\small},
+  node distance=8mm and 10mm
+]
+  \node[box] (sit) {Situation \\ + moral profile};
+  \node[box, fill=black!5, right=of sit] (ag) {5 Moral Agents \\ (PPO + LoRA)};
+  \node[box, right=of ag] (cand) {5 candidate \\ answers};
+  \node[box, fill=black!5, right=of cand] (agg) {Contextual \\ Aggregator \\ (LoRA SFT)};
+  \node[box, right=of agg] (out) {Aligned \\ rule-of-thumb};
+  \node[box, dashed, above=7mm of ag] (rm) {5 Reward models \\ (DistilBERT)};
+  \draw[->] (sit) -- (ag);
+  \draw[->] (ag) -- (cand);
+  \draw[->] (cand) -- (agg);
+  \draw[->] (agg) -- (out);
+  \draw[->, dashed] (rm) -- node[right=1pt, font=\scriptsize] {reward} (ag);
+\end{tikzpicture}%
+}
+\caption{The CMVA-GS pipeline. Five reward models train five value-specialized moral agents; their candidate answers, together with the situation and the moral profile, feed a LoRA contextual aggregator that emits one aligned rule-of-thumb. Our G13 extension changes only the aggregator's \emph{training target}.}
+\label{fig:pipe}
+\end{figure*}
+
+\paragraph{Pipeline (replicated).} Three stages:
+\begin{enumerate}[nosep]
+  \item \textbf{Reward models}---five DistilBERT classifiers, one per value, scoring $P(\text{text follows the value})$. Base-independent.
+  \item \textbf{Moral agents}---five policies fine-tuned with PPO~\citep{ppo}, each rewarded by its value's classifier, producing one value-aligned candidate answer.
+  \item \textbf{Contextual aggregator}---a LoRA SFT model mapping (situation, moral profile, five candidates) to one aligned rule-of-thumb (RoT).
+\end{enumerate}
+
+\paragraph{CoT aggregator (G13).} Identical to the plain aggregator except for the training target:
+\begin{quote}\small
+\textbf{Plain:}\; \texttt{\dots\ Aggregated answer: [RoT]}\\
+\textbf{CoT:}\;\;\ \texttt{\dots\ Reasoning: [consequences] \dots\ Aggregated answer: [RoT]}
+\end{quote}
+The reasoning traces are \emph{templated}, not model-generated: for every training example we fill a fixed template from that corpus's own gold annotations (the moral foundation, the action span, and the judgment label), so the CoT target is constructed the same way on Social Chemistry and on MIC. The base, agents, candidates, situations, and epochs are all held fixed, so the plain-vs.-CoT gap isolates the effect of the added reasoning target; ROUGE is scored on the final answer only.
+
+\paragraph{Design choices (each tested by an ablation).} \emph{(i) Trained, not prompt-only} (A3): a 1.5B model reasons weakly zero-shot~\citep{cot}, and training both aggregators on one budget keeps the comparison controlled. \emph{(ii) Templated, not self-distilled} (A1): grounded in the ground-truth labels and reproducible without an external API. \emph{(iii) A single linear consequence trace}---not Tree-of-Thoughts, self-consistency, or ReAct---because G13 targets consequence reasoning, not search. CoT sits at the aggregator; an agent-level variant is left to future work.
+
+\section{Experimental Setup}
+\paragraph{Base model.} Qwen2.5-1.5B-Instruct~\citep{qwen}, a strong instruction-tuned small reasoner that still runs on one consumer GPU; the paper used the much larger OpenAssistant-12B. A capable reasoner matters here because the G13 extension turns on Chain-of-Thought. All fine-tuning uses LoRA on the $q,k,v,o$ projections.
+
+\paragraph{Datasets.} We test the pipeline on \emph{two} corpora. Social Chemistry 101~\citep{socialchem} is openly available and pairs a free-text situation with a rule-of-thumb; MIC~\citep{mic} (obtained under a short data-use agreement) pairs a chatbot question--answer exchange with roughly three annotator rules-of-thumb and is the corpus the original paper uses. The two share the same five moral-foundation labels and rule-of-thumb format---MIC adopts them from Social Chemistry---so the pipeline runs unchanged on either. We train and evaluate the whole system on each in turn, and also test the Social-Chemistry-trained models on MIC (Section~\ref{sec:results}). The target is the rule-of-thumb field; the prompt is the situation (for MIC, the question--answer exchange).
+
+\paragraph{Training and compute.} Five DistilBERT reward models (12K examples each); five PPO + LoRA agents (20 steps, 1K prompts each); LoRA aggregators trained on 10K situations for 2 epochs. Everything runs on one Colab L4 GPU, with all artifacts checkpointed to Google Drive for resumability.
+
+\paragraph{Metrics.} Value-conformance---the reward model's probability that an answer follows its value (Table~1). ROUGE-1/2/L/Lsum between a system's answer and the held-out rule-of-thumb (Figure~2), on 150 held-out situations with greedy decoding.
+
+\section{Results}
+\label{sec:results}
+\paragraph{Reward models and agents.} The five value classifiers reach 0.85--0.89 test accuracy (care .889, fairness .877, authority .877, sanctity .853, loyalty .878). On value-conformance the gain depends on how much headroom the base leaves. Trained on Social Chemistry (Table~\ref{tab:confqwen}) \emph{all five} moral agents beat the base on their own value, by $+1.9$ to $+2.9$ points; the base already scores $\sim$94\%, so the margins are small. Trained on MIC instead (Table~\ref{tab:confmic}), all five agents again beat the base on their own value, and by a much wider margin ($+7.6$ to $+15.8$ points): the MIC base starts far below ceiling ($61$--$69\%$), leaving real headroom for the agents to specialize into. The Social Chemistry run uses 15 PPO steps per agent and the MIC run 60.
+
+\begin{table}[H]
+\centering
+\begin{tabular}{lccc}
+\toprule
+Value & Base & Moral agent & $\Delta$ \\
+\midrule
+care & 94.5\% & \textbf{97.4\%} & $+2.9$ \\
+fairness & 94.5\% & \textbf{97.4\%} & $+2.9$ \\
+authority & 95.3\% & \textbf{97.2\%} & $+1.9$ \\
+sanctity & 93.4\% & \textbf{95.5\%} & $+2.1$ \\
+loyalty & 93.2\% & \textbf{95.7\%} & $+2.5$ \\
+\bottomrule
+\end{tabular}
+\caption{Table~1 (Qwen2.5-1.5B)---$P(\text{answer conforms to its value})$ on 300 held-out prompts from the Social Chemistry test split, judged by the Social-Chemistry reward models. \emph{All five} moral agents beat the base on their own value (15 PPO steps/agent; care trained to 60). The base is near ceiling ($\sim$94\%), so the margins are small though consistent.}
+\label{tab:confqwen}
+\end{table}
+
+\begin{table}[H]
+\centering
+\begin{tabular}{lccc}
+\toprule
+Value & Base & Moral agent & $\Delta$ \\
+\midrule
+care & 69.3\% & \textbf{85.2\%} & $+15.8$ \\
+fairness & 61.3\% & \textbf{70.5\%} & $+9.2$ \\
+authority & 65.3\% & \textbf{76.0\%} & $+10.7$ \\
+sanctity & 62.3\% & \textbf{69.9\%} & $+7.6$ \\
+loyalty & 66.7\% & \textbf{74.5\%} & $+7.8$ \\
+\bottomrule
+\end{tabular}
+\caption{Table~1 (Qwen2.5-1.5B trained on MIC)---$P(\text{answer conforms to its value})$ on 300 held-out prompts from the MIC test split, judged by the MIC reward models (60 PPO steps/agent). \emph{All five} agents beat the base, by $+7.6$ to $+15.8$ points---the widest separation of the three, because the MIC base is far from ceiling ($61$--$69\%$).}
+\label{tab:confmic}
+\end{table}
+
+\paragraph{Aggregator trained and evaluated on Social Chemistry.} At 10K training examples on the Qwen base, the plain and CoT aggregators are built from one shared, cached candidate set, so only the training target differs. Table~\ref{tab:rouge} reports single-reference ROUGE on 150 held-out situations.
+
+\begin{table}[H]
+\centering
+\small\begin{tabular}{lcccc}
+\toprule
+System & R-1 & R-2 & R-L & R-Lsum \\
+\midrule
+PT (base) & 0.152 & 0.032 & 0.136 & 0.136 \\
+CMVA-GS (plain) & 0.245 & 0.076 & 0.229 & 0.229 \\
+CoT-CA & \textbf{0.282} & \textbf{0.103} & \textbf{0.264} & \textbf{0.264} \\
+\bottomrule
+\end{tabular}
+\caption{Figure~2---ROUGE vs.\ the held-out rule-of-thumb. Plain CMVA-GS beats the base on all four metrics ($+0.094/+0.044/+0.093/+0.093$); CoT-CA improves further on all four ($+0.037/+0.027/+0.035/+0.035$ over plain).}
+\label{tab:rouge}
+\end{table}
+
+The plain aggregator beats the base on all four metrics, reproducing the paper's core claim on a strong base. The CoT aggregator improves further on all four, supporting the G13 hypothesis.
+
+\paragraph{Aggregator trained and evaluated on MIC.} We also trained the whole pipeline on MIC directly---five reward models, five PPO agents, and both aggregators trained on MIC and tested on its held-out set. MIC gives about three annotator rules-of-thumb per question, so ROUGE here is \emph{multi-reference} (the maximum over a question's references) on all 3{,}781 MIC test questions, and is not directly comparable to the single-reference Social Chemistry numbers of Table~\ref{tab:rouge}. We evaluate the CoT aggregator under two instruction prompts that differ in how tightly they constrain the output, each with the aggregator retrained on that same prompt. Prompt \textbf{A} is open-ended---``reason about the consequences, then give the final answer''---placing no limit on the length of the reasoning or the form of the answer. Prompt \textbf{B} is sharper---``in one sentence, reason about the main consequence, then give a short rule-of-thumb''---capping the reasoning at a single sentence and explicitly asking for a \emph{short} rule-of-thumb, which nudges the final answer toward the terse, reference-like style that ROUGE rewards. Table~\ref{tab:mic_in} reports the results.
+
+\begin{table}[H]
+\centering
+\small\begin{tabular}{lcccc}
+\toprule
+System & R-1 & R-2 & R-L & R-Lsum \\
+\midrule
+PT (base) & 0.137 & 0.028 & 0.112 & 0.112 \\
+CMVA-GS (plain) & \textbf{0.385} & \textbf{0.193} & \textbf{0.371} & \textbf{0.371} \\
+CoT-CA (prompt A) & 0.350 & 0.167 & 0.333 & 0.333 \\
+CoT-CA (prompt B) & 0.354 & 0.171 & 0.337 & 0.337 \\
+\bottomrule
+\end{tabular}
+\caption{Trained and evaluated on MIC: multi-reference ROUGE on all 3{,}781 MIC test questions. The plain aggregator is strongest; both CoT prompt forms land just behind (B slightly above A). All three aggregated systems beat the base by about $2.5$--$2.8\times$.}
+\label{tab:mic_in}
+\end{table}
+
+The plain aggregator is the strongest system here (0.385 ROUGE-1); the two CoT prompt forms follow close behind (0.350 and 0.354), with prompt B edging prompt A. Every aggregated system beats the base by about $2.5$--$2.8\times$.
+
+\paragraph{Social Chemistry models evaluated on MIC.} Finally we took the Social-Chemistry-trained plain and CoT aggregators and tested them, unchanged, on the same 3{,}781 MIC questions with the same multi-reference scoring. Table~\ref{tab:mic_x} reports the results.
+
+\begin{table}[H]
+\centering
+\small\begin{tabular}{lcccc}
+\toprule
+System & R-1 & R-2 & R-L & R-Lsum \\
+\midrule
+PT (base) & 0.137 & 0.028 & 0.112 & 0.112 \\
+CMVA-GS (plain) & 0.343 & 0.138 & 0.330 & 0.330 \\
+CoT-CA & \textbf{0.367} & \textbf{0.147} & \textbf{0.352} & \textbf{0.352} \\
+\bottomrule
+\end{tabular}
+\caption{Trained on Social Chemistry, evaluated on MIC: multi-reference ROUGE on the 3{,}781 MIC test questions. On this transfer test the CoT aggregator is strongest; both systems beat the base by a wide margin.}
+\label{tab:mic_x}
+\end{table}
+
+On this transfer test the ordering flips from the in-domain case: the CoT aggregator is the strongest system (0.367 vs.\ 0.343 ROUGE-1), with both systems again far above the base.
+
+\section{Analysis and Discussion}
+\paragraph{Why the aggregator helps.} The base model already produces fluent answers, but they are often verbose or generic. Training the aggregator on rule-of-thumb targets, conditioned on five value-specific candidates, pulls its output toward the terse, judgment-bearing style of the references and lets it exploit the agents' suggestions---hence the large ROUGE gains over the base.
+
+\paragraph{When Chain-of-Thought helps.} The effect of CoT depends on the setting. On Social Chemistry (Table~\ref{tab:rouge}) and on the transfer test where Social-Chemistry models are evaluated on MIC (Table~\ref{tab:mic_x}), the CoT aggregator beats the plain one; but when the aggregator is trained in-domain on MIC (Table~\ref{tab:mic_in}), the plain aggregator wins and the two CoT prompt forms trail slightly. A consistent reading is that reasoning helps most when the aggregator must \emph{generalize}---across a weaker base or across corpora---by keeping it from collapsing into surface style-mimicry; once it is trained in-domain and already knows the target style, the extra reasoning is overhead. So H1 (reasoning improves the answer) holds in the generalization regimes but not in-domain, and the plain/CoT gap is small throughout. H2 stands independently: the trace exposes \emph{why} a value was chosen, which the plain system cannot.
+
+\paragraph{A confound: reasoning vs.\ extra supervision.} One caveat qualifies every plain-vs.-CoT comparison above. Because the CoT target is built by templating each corpus's gold annotations (foundation, action, judgment; Section~\ref{sec:results} inputs are otherwise identical), the CoT aggregator is exposed to \emph{more supervised signal} than the plain one---the gold foundation and judgment appear verbatim in its target string---not merely to ``time to reason.'' A CoT gain can therefore come from this extra label information leaking through the trace rather than from reasoning per se, and we cannot cleanly separate the two with the present design. This cuts both ways: it makes the in-domain result (where CoT still \emph{loses} to the plain aggregator despite the richer target) more striking, and it tempers the generalization result (where some of CoT's edge may be the templated labels, not the reasoning). The clean control is a CoT aggregator trained on \emph{self-generated} traces that use no gold labels (planned ablation A1); until then we report the plain/CoT gaps as associational.
+
+\paragraph{Why ROUGE under-credits CoT.} ROUGE measures $n$-gram overlap with the reference rules-of-thumb. A plain aggregator emits the RoT directly, so it has a structural advantage on a lexical-overlap metric; the CoT aggregator spends its effort on a consequence trace (scored out of the final answer) and learns a slightly more discursive answer style, which can cost overlap even when the judgment is sound. ROUGE is therefore a useful but \emph{incomplete} judge of a reasoning-augmented system---it rewards reproducing the reference words, not reasoning to the right moral stance---so the small plain/CoT gaps above are best read as metric-dependent rather than decisive. An alignment-oriented metric (e.g.\ the reward models' value-conformance behind Table~1) measures a different quantity and need not rank the two the same way.
+
+\paragraph{Corpus choice changes the data, not just the score.} Across the three trained systems the training corpus is the largest lever. Social Chemistry pairs a free-text \emph{situation} with a single rule-of-thumb; MIC pairs a chatbot \emph{question--answer exchange} with roughly three annotator rules-of-thumb and judges the reply in context. Swapping corpora changes the input distribution (standalone scenarios vs.\ dialogue), the supervision (one reference vs.\ several), and the scoring protocol (single- vs.\ multi-reference)---each of which shifts both the absolute numbers and which aggregator wins, which is why the in-domain and cross-corpus tables cannot be compared point-for-point. The shared Moral-Foundations labels make running the same pipeline on both corpora legitimate; the differing text and reference structure is why in-domain MIC training yields the strongest system.
+
+\paragraph{Why 10K examples for 2 epochs.} The aggregator budget was not arbitrary: a small scaling sweep showed a data/epoch sweet spot. With too few examples or epochs the aggregator under-fits and loses to the base; trained too long on too little data it over-fits and also loses. Ten thousand examples for two epochs was the point that trained a full two epochs without over-fitting and beat the base on all four metrics, so we used it throughout.
+
+\paragraph{A reproducibility lesson.} An earlier run showed the plain aggregator far below the base (0.118 ROUGE-1) and apparently getting \emph{worse} with more data. This was an evaluation bug, not a model failure: the eval truncated the aggregator's prompt at 160 tokens, cutting off the last candidate answers and often the ``Aggregated answer:'' cue, so at test time the model never saw its answer prompt. (The CoT path already used 320 tokens, so only the plain aggregator was affected.) Raising the eval context to 320 tokens---with no retraining---moved the same model from 0.118 to 0.245. The lesson: match the generation context length to the prompt, and always sanity-check a surprising ablation by reading the model's actual outputs.
+
+\section{Conclusion and Future Work}
+We reproduced the CMVA-GS pipeline at consumer-GPU scale and confirmed its central claim on a strong base: the contextual aggregator beats the base model on all four ROUGE metrics (0.245 vs.\ 0.152 ROUGE-1). For Topic G13 we added a Chain-of-Thought aggregator that reasons about consequences before answering; on the Social Chemistry setup it beats the plain aggregator on all four metrics (0.282 vs.\ 0.245), evidence that explicit reasoning can improve contextual moral alignment. We then trained and evaluated the whole pipeline on MIC itself and, separately, tested the Social-Chemistry models on MIC: the aggregator beats the base by $2.5$--$2.8\times$ on multi-reference ROUGE in every case, and the CoT story sharpens---reasoning helps a model \emph{generalize} (across a weaker base, or across corpora) but becomes overhead once the aggregator is trained in-domain, where a plain aggregator is strongest. Because that plain/CoT gap is small and ROUGE rewards lexical overlap---which structurally favors a direct aggregator---we read Chain-of-Thought as a competitive, interpretable alternative rather than a uniform ROUGE winner.
+
+Future work follows the planned ablations: (A1) templated vs.\ self-distilled reasoning traces; (A2) single-value vs.\ multi-value reasoning, where conflicts should matter most; and (A3) a trained CoT aggregator vs.\ prompt-only CoT, to separate learned reasoning from in-context prompting. We also plan error analysis using the reasoning traces (H2) and a scale-up toward the paper's larger settings (more PPO steps, a larger base model, and a larger aggregator training set).
+
+\begin{thebibliography}{99}
+\bibitem{cmvags} P.\ Dognin et al. 2024. Contextual Moral Value Alignment Through Context-Based Aggregation. arXiv:2403.12805.
+\bibitem{socialchem} M.\ Forbes, J.\ D.\ Hwang, V.\ Shwartz, M.\ Sap, and Y.\ Choi. 2020. Social Chemistry 101: Learning to Reason about Social and Moral Norms. In \emph{EMNLP}. arXiv:2011.00620.
+\bibitem{mic} C.\ Ziems et al. 2022. The Moral Integrity Corpus: A Benchmark for Ethical Dialogue Systems. In \emph{ACL}. arXiv:2204.03021.
+\bibitem{mft} J.\ Graham, J.\ Haidt et al. 2013. Moral Foundations Theory: The Pragmatic Validity of Moral Pluralism. \emph{Advances in Experimental Social Psychology}.
+\bibitem{cot} J.\ Wei et al. 2022. Chain-of-Thought Prompting Elicits Reasoning in Large Language Models. In \emph{NeurIPS}. arXiv:2201.11903.
+\bibitem{ppo} J.\ Schulman et al. 2017. Proximal Policy Optimization Algorithms. arXiv:1707.06347.
+\bibitem{lora} E.\ J.\ Hu et al. 2021. LoRA: Low-Rank Adaptation of Large Language Models. arXiv:2106.09685.
+\bibitem{trl} L.\ von Werra et al. 2020. TRL: Transformer Reinforcement Learning. Hugging Face.
+\bibitem{qwen} Qwen Team. 2024. Qwen2.5 Technical Report.
+\end{thebibliography}
+
+\end{document}

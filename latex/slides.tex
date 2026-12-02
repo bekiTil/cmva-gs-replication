@@ -1,0 +1,205 @@
+\documentclass[aspectratio=169,11pt]{beamer}
+\usepackage{booktabs}
+\usepackage{tikz}
+\usetheme{default}
+\setbeamertemplate{navigation symbols}{}
+\setbeamertemplate{itemize items}[circle]
+
+\definecolor{navy}{HTML}{16263F}
+\definecolor{teal}{HTML}{1F7A6E}
+\definecolor{muted}{HTML}{566279}
+\definecolor{bar}{HTML}{2A9D8F}
+
+\setbeamercolor{frametitle}{fg=navy}
+\setbeamercolor{title}{fg=navy}
+\setbeamercolor{structure}{fg=teal}
+\setbeamercolor{normal text}{fg=navy}
+\setbeamerfont{frametitle}{series=\bfseries}
+\setbeamertemplate{frametitle}{\vspace{4mm}\usebeamerfont{frametitle}\usebeamercolor[fg]{frametitle}\insertframetitle\par\vspace{-1mm}{\color{teal}\rule{18mm}{1.2pt}}}
+
+\title{\textbf{Contextual Moral Value Alignment,\\ and Making It Reason First}}
+\subtitle{Replicating CMVA-GS and extending it with Chain-of-Thought (Topic G13)}
+\author{Bereket Tilahun}
+\date{NLP Course Project \textendash{} November 2026}
+
+\begin{document}
+
+{\setbeamercolor{background canvas}{bg=navy}
+\setbeamercolor{normal text}{fg=white}
+\setbeamercolor{title}{fg=white}
+\setbeamercolor{subtitle}{fg=white}
+\setbeamercolor{author}{fg=white}
+\setbeamercolor{date}{fg=white}
+\begin{frame}[plain]
+  \titlepage
+  \begin{center}\small\color{white}
+  5 moral agents \quad$\cdot$\quad PPO + LoRA \quad$\cdot$\quad Social Chemistry 101 \quad$\cdot$\quad Chain-of-Thought
+  \end{center}
+\end{frame}}
+
+\begin{frame}{Motivation: whose morality, in what context?}
+  \begin{itemize}
+    \item Moral judgments depend on \textbf{which values matter} and on \textbf{context}.
+    \item A single alignment target over-smooths genuine moral trade-offs.
+    \item \textbf{CMVA-GS} keeps values separate: one agent per value, then a \textbf{contextual aggregator} combines them.
+    \item The five Moral Foundations: \textbf{care, fairness, authority, sanctity, loyalty}.
+  \end{itemize}
+  \vfill
+  \footnotesize\color{muted} CMVA-GS, Dognin et al., IBM Research 2024 (arXiv:2403.12805).
+\end{frame}
+
+\begin{frame}{The CMVA-GS pipeline}
+  \begin{enumerate}
+    \item \textbf{Reward models} \textemdash{} 5 DistilBERT classifiers, one per value; $P(\text{text follows value})$. Base-independent.
+    \item \textbf{Moral agents} \textemdash{} 5 policies fine-tuned with \textbf{PPO + LoRA}, each rewarded by its value's classifier.
+    \item \textbf{Contextual aggregator} \textemdash{} LoRA SFT: situation + moral profile + the 5 candidate answers $\rightarrow$ one aligned answer.
+  \end{enumerate}
+  \vfill
+  Evaluation reproduces \textbf{Table 1} (value conformance) and \textbf{Figure 2} (ROUGE vs.\ the base model).
+\end{frame}
+
+\begin{frame}{Our scaled reproduction}
+  \begin{itemize}
+    \item \textbf{Base model:} TinyLlama-1.1B (replication), Qwen2.5-1.5B-Instruct (CoT study). Paper used OpenAssistant-12B.
+    \item \textbf{Data:} Social Chemistry 101 \textemdash{} MIC is gated, SocialChem carries the identical 5 foundations and judgments.
+    \item \textbf{Compute:} one Colab L4 GPU; LoRA throughout; checkpointed to Google Drive.
+    \item \textbf{Metrics:} value-conformance and ROUGE-1/2/L.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Baseline results (1): the moral agents work}
+  Reward-model accuracy: care .889, fairness .877, authority .877, sanctity .853, loyalty .878.
+  \vfill
+  \begin{columns}[T]
+  \begin{column}{0.49\textwidth}
+    \centering {\small\textbf{TinyLlama-1.1B}}\par\smallskip
+    \begin{tabular}{lcc}
+      \toprule
+      Value & Base & Agent \\
+      \midrule
+      care & 94.2\% & \textbf{94.4\%} \\
+      sanctity & 92.6\% & \textbf{94.6\%} \\
+      loyalty & 92.4\% & \textbf{93.9\%} \\
+      fairness & 93.0\% & 91.7\% \\
+      authority & 93.9\% & 92.1\% \\
+      \bottomrule
+    \end{tabular}\par\smallskip
+    {\scriptsize\color{muted} 3 of 5 beat base}
+  \end{column}
+  \begin{column}{0.49\textwidth}
+    \centering {\small\textbf{Qwen2.5-1.5B}}\par\smallskip
+    \begin{tabular}{lcc}
+      \toprule
+      Value & Base & Agent \\
+      \midrule
+      care & 94.5\% & \textbf{97.4\%} \\
+      fairness & 94.5\% & \textbf{97.4\%} \\
+      authority & 95.3\% & \textbf{97.2\%} \\
+      sanctity & 93.4\% & \textbf{95.5\%} \\
+      loyalty & 93.2\% & \textbf{95.7\%} \\
+      \bottomrule
+    \end{tabular}\par\smallskip
+    {\scriptsize\color{teal}\textbf{all 5 beat base ($+1.9$ to $+2.9$)}}
+  \end{column}
+  \end{columns}
+  \vfill
+  \footnotesize\color{muted} Table 1 \textemdash{} $P(\text{conforms})$, 15 PPO steps/agent. A stronger base leaves more headroom, so every value separates.
+\end{frame}
+
+\begin{frame}{Baseline results (2): the aggregator beats the base}
+  \centering
+  \begin{tabular}{lcccc}
+    \toprule
+    System & R-1 & R-2 & R-L & R-Lsum \\
+    \midrule
+    PT \textemdash{} base Qwen2.5-1.5B & 15.18 & 3.18 & 13.60 & 13.60 \\
+    \textbf{CMVA-GS (plain)} & \textbf{24.53} & \textbf{7.58} & \textbf{22.87} & \textbf{22.87} \\
+    $\Delta$ vs.\ base & \textcolor{teal}{+9.35} & \textcolor{teal}{+4.40} & \textcolor{teal}{+9.27} & \textcolor{teal}{+9.27} \\
+    \bottomrule
+  \end{tabular}
+  \vfill
+  \raggedright Figure 2 \textemdash{} ROUGE vs.\ the held-out rule-of-thumb. Aggregating the 5 moral agents beats the base model on all four metrics.
+\end{frame}
+
+\begin{frame}{Extension (G13): reason before you answer}
+  \textbf{Slide G13:} \emph{``Force the model to reason about the consequences before labeling the moral value.''}
+  \vfill
+  \begin{itemize}
+    \item \textbf{H1 (performance):} an explicit consequence-reasoning trace before the answer improves alignment.
+    \item \textbf{H2 (interpretability):} the trace exposes \emph{why} a value was chosen, enabling error analysis.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Method: CoT-Augmented Aggregator (CoT-CA)}
+  Same inputs, same five agents \textemdash{} the only change is the training \textbf{target}.
+  \vfill
+  \begin{itemize}
+    \item \textbf{Plain:} situation + profile + 5 candidates $\rightarrow$ \texttt{Aggregated answer:} RoT
+    \item \textbf{CoT:} \texttt{Reasoning:} the concern is loyalty; the action betrays the group, so not okay $\ldots$ $\rightarrow$ \texttt{Aggregated answer:} RoT
+  \end{itemize}
+  \vfill
+  Traces are built from Social Chemistry's annotations. ROUGE is scored on the \textbf{final answer only} \textemdash{} a fair, controlled comparison.
+\end{frame}
+
+\begin{frame}{Final results: plain beats base, CoT beats plain}
+  \begin{columns}[T]
+  \begin{column}{0.46\textwidth}
+    \centering
+    \vspace{2mm}
+    \begin{tikzpicture}[y=0.09cm]
+      \fill[gray!55]  (0,0) rectangle (1.1,15.18);
+      \fill[bar]      (1.6,0) rectangle (2.7,24.53);
+      \fill[navy]     (3.2,0) rectangle (4.3,28.23);
+      \node at (0.55,16.6) {\footnotesize 15.2};
+      \node at (2.15,26.0) {\footnotesize 24.5};
+      \node at (3.75,29.7) {\footnotesize 28.2};
+      \node[align=center] at (0.55,-2.6) {\scriptsize PT};
+      \node[align=center] at (2.15,-2.6) {\scriptsize Plain};
+      \node[align=center] at (3.75,-2.6) {\scriptsize CoT};
+    \end{tikzpicture}
+
+    {\scriptsize\color{muted} ROUGE-1}
+  \end{column}
+  \begin{column}{0.54\textwidth}
+    \small
+    \begin{tabular}{lccc}
+      \toprule
+      System & R-1 & R-2 & R-L \\
+      \midrule
+      PT (base) & 15.18 & 3.18 & 13.60 \\
+      Plain & \textbf{24.53} & \textbf{7.58} & \textbf{22.87} \\
+      \textbf{CoT-CA} & \textbf{28.23} & \textbf{10.32} & \textbf{26.37} \\
+      \bottomrule
+    \end{tabular}
+    \vspace{3mm}
+
+    {\footnotesize \textcolor{teal}{\textbf{Plain $>$ base}} on all 4: $+9.35/+4.40/+9.27$}
+
+    {\footnotesize \textcolor{navy}{\textbf{CoT $>$ plain}} on all 4: $+3.70/+2.74/+3.50$}
+  \end{column}
+  \end{columns}
+  \vfill
+  \footnotesize\color{muted} Same base, agents, situations, candidates \& epochs \textemdash{} only the training target differs. $n{=}150$.
+\end{frame}
+
+\begin{frame}{An honest debugging story}
+  \begin{itemize}
+    \item \textbf{Symptom:} plain CMVA-GS scored 11.83 \textemdash{} below the base, and seemingly worse with more data.
+    \item \textbf{Cause:} the eval truncated the prompt at \textbf{160 tokens}, cutting the last candidates and the \texttt{Aggregated answer:} cue \textemdash{} the model never saw its answer prompt. (CoT used 320.)
+    \item \textbf{Fix:} use \textbf{320 tokens} \textemdash{} no retraining. The same model jumped 11.83 $\rightarrow$ \textbf{24.53}.
+  \end{itemize}
+  \vfill
+  \textbf{Lesson:} match the generation context length to the prompt, and sanity-check a surprising ablation by reading the model's actual outputs.
+\end{frame}
+
+\begin{frame}{Conclusions}
+  \begin{itemize}
+    \item \textbf{Baseline reproduced:} plain CMVA-GS beats the base on all four ROUGE metrics (24.53 vs.\ 15.18).
+    \item \textbf{CoT helps (G13):} reason-then-answer beats the plain aggregator on all four (28.23 vs.\ 24.53).
+    \item \textbf{Next:} ablations \textemdash{} templated vs.\ self-distilled rationales, single- vs.\ multi-value, trained vs.\ prompt-only.
+  \end{itemize}
+  \vfill
+  \centering\color{teal}\textbf{Thank you.}
+\end{frame}
+
+\end{document}

@@ -1,0 +1,30 @@
+\documentclass[11pt]{article}
+\usepackage[margin=0.9in]{geometry}
+\usepackage{booktabs}
+\usepackage{xcolor}
+\pagestyle{empty}
+
+\newcommand{\sampleblock}[3]{%
+  % #1 = label, #2 = font family code, #3 = note
+  \noindent\colorbox{black!8}{\parbox{\dimexpr\textwidth-2\fboxsep}{\large\bfseries #1 \normalsize\mdseries\color{black!55}\hfill #3}}\par\smallskip
+  {\fontfamily{#2}\selectfont
+  {\large\bfseries CMVA-GS + Chain-of-Thought Contextual Aggregator (G13)}\par\smallskip
+  We reproduce the CMVA-GS pipeline and extend its aggregator with explicit consequence reasoning. The replicated aggregator beats the base model on all four ROUGE metrics (24.53 vs.\ 15.18 ROUGE-1), and the chain-of-thought aggregator improves further (28.23). Body text with \emph{italics} and \textbf{bold}.\par\smallskip
+  \begin{tabular}{lcccc}
+  \toprule
+  System & ROUGE-1 & ROUGE-2 & ROUGE-L & ROUGE-Lsum \\
+  \midrule
+  PT --- base Qwen2.5-1.5B & 15.18 & 3.18 & 13.60 & 13.60 \\
+  CMVA-GS (plain) & 24.53 & 7.58 & 22.87 & 22.87 \\
+  CoT-CA & \textbf{28.23} & \textbf{10.32} & \textbf{26.37} & \textbf{26.37} \\
+  \bottomrule
+  \end{tabular}\par}
+  \vspace{7mm}
+}
+
+\begin{document}
+\sampleblock{1. Latin Modern / default (current)}{lmr}{the current look}
+\sampleblock{2. Times}{ptm}{classic ACL/IEEE paper look}
+\sampleblock{3. Palatino}{ppl}{warmer, rounder serif}
+\sampleblock{4. Charter}{bch}{sturdy, very readable}
+\end{document}
