@@ -13,7 +13,7 @@
 \usetikzlibrary{arrows.meta, positioning}
 \usepackage{float}
 
-\title{CMVA-GS Replication and a Chain-of-Thought Contextual Aggregator (G13)}
+\title{CMVA-GS Replication and a Chain-of-Thought Contextual Aggregator}
 \author{Bereket Tilahun Shimekit \\
   Fordham University \\
   \url{https://github.com/bekiTil/cmva-gs-replication}}
@@ -91,7 +91,7 @@ The reasoning traces are \emph{templated}, not model-generated: for every traini
 
 \paragraph{Datasets.} We test the pipeline on \emph{two} corpora. Social Chemistry 101~\citep{socialchem} is openly available and pairs a free-text situation with a rule-of-thumb; MIC~\citep{mic} (obtained under a short data-use agreement) pairs a chatbot question--answer exchange with roughly three annotator rules-of-thumb and is the corpus the original paper uses. The two share the same five moral-foundation labels and rule-of-thumb format---MIC adopts them from Social Chemistry---so the pipeline runs unchanged on either. We train and evaluate the whole system on each in turn, and also test the Social-Chemistry-trained models on MIC (Section~\ref{sec:results}). The target is the rule-of-thumb field; the prompt is the situation (for MIC, the question--answer exchange).
 
-\paragraph{Training and compute.} Five DistilBERT reward models (12K examples each); five PPO + LoRA agents (20 steps, 1K prompts each); LoRA aggregators trained on 10K situations for 2 epochs. Everything runs on one Colab L4 GPU, with all artifacts checkpointed to Google Drive for resumability.
+\paragraph{Training and compute.} Five DistilBERT reward models (12K examples each); five PPO + LoRA agents (15 steps/agent on Social Chemistry, 60 on MIC; 1K prompts each); LoRA aggregators trained on 10K situations for 2 epochs. Everything runs on one Colab L4 GPU, with all artifacts checkpointed to Google Drive for resumability.
 
 \paragraph{Metrics.} Value-conformance---the reward model's probability that an answer follows its value (Table~1). ROUGE-1/2/L/Lsum between a system's answer and the held-out rule-of-thumb (Figure~2), on 150 held-out situations with greedy decoding.
 
@@ -112,7 +112,7 @@ sanctity & 93.4\% & \textbf{95.5\%} & $+2.1$ \\
 loyalty & 93.2\% & \textbf{95.7\%} & $+2.5$ \\
 \bottomrule
 \end{tabular}
-\caption{Table~1 (Qwen2.5-1.5B)---$P(\text{answer conforms to its value})$ on 300 held-out prompts from the Social Chemistry test split, judged by the Social-Chemistry reward models. \emph{All five} moral agents beat the base on their own value (15 PPO steps/agent; care trained to 60). The base is near ceiling ($\sim$94\%), so the margins are small though consistent.}
+\caption{Value-conformance on Social Chemistry (Qwen2.5-1.5B): $P(\text{answer conforms to its value})$ on 300 held-out prompts from the Social Chemistry test split, judged by the Social-Chemistry reward models (15 PPO steps/agent). \emph{All five} moral agents beat the base on their own value. The base is near ceiling ($\sim$94\%), so the margins are small though consistent.}
 \label{tab:confqwen}
 \end{table}
 
@@ -129,7 +129,7 @@ sanctity & 62.3\% & \textbf{69.9\%} & $+7.6$ \\
 loyalty & 66.7\% & \textbf{74.5\%} & $+7.8$ \\
 \bottomrule
 \end{tabular}
-\caption{Table~1 (Qwen2.5-1.5B trained on MIC)---$P(\text{answer conforms to its value})$ on 300 held-out prompts from the MIC test split, judged by the MIC reward models (60 PPO steps/agent). \emph{All five} agents beat the base, by $+7.6$ to $+15.8$ points---the widest separation of the three, because the MIC base is far from ceiling ($61$--$69\%$).}
+\caption{Value-conformance on MIC (Qwen2.5-1.5B trained on MIC): $P(\text{answer conforms to its value})$ on 300 held-out prompts from the MIC test split, judged by the MIC reward models (60 PPO steps/agent). \emph{All five} agents beat the base, by $+7.6$ to $+15.8$ points---a wider separation than on Social Chemistry, because the MIC base is far from ceiling ($61$--$69\%$).}
 \label{tab:confmic}
 \end{table}
 
@@ -146,7 +146,7 @@ CMVA-GS (plain) & 0.245 & 0.076 & 0.229 & 0.229 \\
 CoT-CA & \textbf{0.282} & \textbf{0.103} & \textbf{0.264} & \textbf{0.264} \\
 \bottomrule
 \end{tabular}
-\caption{Figure~2---ROUGE vs.\ the held-out rule-of-thumb. Plain CMVA-GS beats the base on all four metrics ($+0.094/+0.044/+0.093/+0.093$); CoT-CA improves further on all four ($+0.037/+0.027/+0.035/+0.035$ over plain).}
+\caption{ROUGE vs.\ the held-out rule-of-thumb (Social Chemistry). Plain CMVA-GS beats the base on all four metrics ($+0.094/+0.044/+0.093/+0.093$); CoT-CA improves further on all four ($+0.037/+0.027/+0.035/+0.035$ over plain).}
 \label{tab:rouge}
 \end{table}
 
