@@ -234,7 +234,7 @@ loyalty & 74.4 $\rightarrow$ 98.2 & 66.7 $\rightarrow$ 74.5 \\
 
 \paragraph{When Chain-of-Thought helps.} Across the three settings the CoT aggregator wins \emph{two} and loses one. It beats the plain aggregator in-domain on Social Chemistry (Table~\ref{tab:rouge}, $0.282$ vs.\ $0.245$) and on the Social-Chemistry$\rightarrow$MIC transfer (Table~\ref{tab:mic_x}, $0.367$ vs.\ $0.343$); it trails only when trained and tested in-domain on MIC (Table~\ref{tab:mic_in}, $0.354$ vs.\ $0.385$). Two things set that one exception apart. First, MIC is scored \emph{multi-reference} ($\approx$three annotator rules-of-thumb per question), which enlarges the lexical-overlap edge a \emph{direct} aggregator enjoys on ROUGE: with several reference strings to match, emitting the rule-of-thumb verbatim pays off more than spending tokens on a consequence trace. Second, trained in-domain on the target corpus the aggregator already knows the reference style, so reasoning is overhead rather than help. Where the aggregator must instead generalize to a new corpus at test time, the trace appears to keep it from collapsing into surface style-mimicry and CoT regains the lead. So H1 (reasoning improves the answer) holds in most but not all settings, and the plain/CoT gaps are small throughout ($\le 0.035$ ROUGE-1)---real but modest. H2 (interpretability) we do not test quantitatively: the CoT target is \emph{structured} to name the operative value and its consequence (Figure~\ref{fig:traces} shows three real traces), but we leave human interpretability judgments and a full inference-time trace study---with the five agent candidates alongside---to future work.
 
-\begin{figure}[H]
+\begin{figure}[t]
 \centering\small
 \begin{tabular}{@{}p{0.96\columnwidth}@{}}
 \toprule
