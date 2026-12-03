@@ -2,18 +2,11 @@
 \usetheme{Boadilla}
 \usecolortheme{default}
 \setbeamertemplate{navigation symbols}{}
-\setbeamertemplate{caption}[numbered]
 \usepackage[utf8]{inputenc}
 \usepackage[T1]{fontenc}
 \usepackage{booktabs}
 \usepackage{tikz}
 \usetikzlibrary{arrows.meta, positioning}
-\usepackage{xcolor}
-
-\definecolor{good}{RGB}{0,120,70}
-\definecolor{bad}{RGB}{170,30,30}
-\newcommand{\win}{\textcolor{good}{\textbf{wins}}}
-\newcommand{\lose}{\textcolor{bad}{\textbf{loses}}}
 
 \title[CMVA-GS + Chain-of-Thought]{CMVA-GS Replication and a\\Chain-of-Thought Contextual Aggregator}
 \subtitle{Contextual Moral Value Alignment --- Topic G13}
@@ -23,206 +16,153 @@
 
 \begin{document}
 
-% 1
+% 1 -------------------------------------------------------------
 \begin{frame}\titlepage\end{frame}
 
-% 2
-\begin{frame}{Where we are going (the story)}
+% 2 -------------------------------------------------------------
+\begin{frame}{Motivation and contributions}
+\textbf{Problem.} Aligning a model to ``human values'' is usually a single averaged
+reward, yet Moral Foundations theory identifies distinct axes---\emph{care, fairness,
+authority, sanctity, loyalty}---that conflict within one situation. Averaging them
+collapses the trade-offs that matter.
+\vspace{2mm}
+\textbf{Contributions.}
 \begin{enumerate}
-  \item The paper we replicate: \textbf{CMVA-GS}
-  \item Our choices: \textbf{Qwen 1.5B}, trained \textbf{DistilBERT} judges, \textbf{two datasets}
-  \item Our extension (G13): a \textbf{Chain-of-Thought} aggregator
-  \item How we built the CoT training data (the ``fill-in-the-blank'' trick)
-  \item Results: prompt A vs.\ B, in-domain vs.\ cross-domain
-  \item Analysis: when ROUGE misleads, and why CoT depends on the corpus
+  \item A faithful replication of CMVA-GS~[Dognin et al., 2024] at $\approx\!1/8$ the base-model scale on a single GPU, across \emph{two} corpora.
+  \item A Chain-of-Thought aggregator (Topic G13) that reasons about consequences before answering.
+  \item An analysis of \emph{when} reasoning helps and why ROUGE can misrank it.
 \end{enumerate}
-\vspace{2mm}
-\begin{block}{One-line thesis}
-Does \emph{reasoning before judging} help a model give morally aligned answers? \textbf{Sometimes} --- and we show exactly when.
-\end{block}
 \end{frame}
 
-% 3
-\begin{frame}{The problem: morality is not one global target}
-\begin{itemize}
-  \item ``Align AI to human values'' is usually \textbf{one averaged reward}.
-  \item But people weigh values differently: \emph{care, fairness, authority, sanctity, loyalty}.
-  \item Averaging them \textbf{destroys the trade-offs} that make moral questions hard.
-\end{itemize}
-\vspace{2mm}
-\begin{block}{CMVA-GS idea (Dognin et al., 2024)}
-Keep the values \textbf{separate}: train one specialist per value, then a \textbf{manager} that blends them for the situation and the user's moral profile.
-\end{block}
-\end{frame}
-
-% 4
-\begin{frame}{The baseline paper: a 3-stage pipeline}
+% 3 -------------------------------------------------------------
+\begin{frame}{Background: the CMVA-GS pipeline}
 \centering
 \resizebox{\textwidth}{!}{%
 \begin{tikzpicture}[>={Stealth[length=2mm]}, box/.style={draw,rounded corners,align=center,minimum height=10mm,inner sep=4pt,font=\small}, node distance=7mm]
-  \node[box] (s){Situation\\+ profile};
-  \node[box,fill=blue!8,right=of s](a){5 Moral Agents\\(PPO)};
+  \node[box] (s){Situation\\+ moral profile};
+  \node[box,fill=blue!8,right=of s](a){5 Moral Agents\\(PPO + LoRA)};
   \node[box,right=of a](c){5 candidate\\answers};
-  \node[box,fill=blue!8,right=of c](g){Aggregator\\(LoRA)};
+  \node[box,fill=blue!8,right=of c](g){Contextual\\Aggregator (LoRA)};
   \node[box,right=of g](o){Aligned\\rule-of-thumb};
   \node[box,dashed,above=6mm of a](r){5 Reward models\\(DistilBERT)};
   \draw[->](s)--(a); \draw[->](a)--(c); \draw[->](c)--(g); \draw[->](g)--(o);
   \draw[->,dashed](r)--node[right,font=\scriptsize]{reward}(a);
 \end{tikzpicture}}
+\vspace{1mm}
 \begin{itemize}\small
-  \item \textbf{Reward models} grade text for each value $\rightarrow$ \textbf{Agents} trained to maximize them $\rightarrow$ \textbf{Aggregator} blends.
-  \item Our G13 change touches \textbf{only the aggregator's training target}.
+  \item \textbf{Reward models}: one classifier per value, $P(\text{text follows the value})$.
+  \item \textbf{Moral agents}: one policy per value, fine-tuned with PPO to maximize its value's reward.
+  \item \textbf{Aggregator}: maps (situation, profile, five candidates) to one aligned answer.
 \end{itemize}
 \end{frame}
 
-% 5
-\begin{frame}{The 5 agents = the 5 moral foundations}
+% 4 -------------------------------------------------------------
+\begin{frame}{Background: values kept separate, combined by context}
 \begin{columns}
-\begin{column}{0.5\textwidth}
-\begin{itemize}
-  \item \textbf{Care} --- don't harm others
-  \item \textbf{Fairness} --- be honest, don't cheat
-  \item \textbf{Authority} --- respect order/rules
-  \item \textbf{Sanctity} --- preserve dignity
-  \item \textbf{Loyalty} --- stand by your group
+\begin{column}{0.52\textwidth}
+Five moral foundations, each with its own reward model and policy:
+\begin{itemize}\small
+  \item care / harm
+  \item fairness / cheating
+  \item authority / subversion
+  \item sanctity / degradation
+  \item loyalty / betrayal
 \end{itemize}
 \end{column}
-\begin{column}{0.5\textwidth}
-\begin{block}{What ``5 agents'' means}
-5 copies of the model, each \textbf{obsessed with one value}. A panel of 5 one-track advisors, each proposing an answer.
+\begin{column}{0.48\textwidth}
+\begin{block}{Contextual aggregation}
+A \emph{moral profile} vector weights the five candidates per user and situation, so the
+system is steerable rather than tied to one averaged target.
 \end{block}
 \end{column}
 \end{columns}
 \end{frame}
 
-% 6
-\begin{frame}{How an agent is trained: reward model + PPO}
+% 5 -------------------------------------------------------------
+\begin{frame}{Replication setup: base model and reward models}
 \begin{itemize}
-  \item \textbf{Reward model} (we trained 5 DistilBERT classifiers): scores a sentence $0$--$1$ for ``does this follow the value?'' --- the \textbf{judge}.
-  \item \textbf{PPO} (reinforcement learning): the model writes $\rightarrow$ judge scores $\rightarrow$ nudge weights so high-scoring behavior is more likely $\rightarrow$ repeat.
-  \item ``Proximal'' = \textbf{small safe steps} so it improves without forgetting English.
+  \item Original: OpenAssistant-12B on $8\times$A100. We use \textbf{Qwen2.5-1.5B-Instruct} on a single L4---$\approx\!1/8$ the scale, still a capable reasoner (relevant because G13 adds reasoning).
+  \item We trained our own \textbf{five DistilBERT reward models} (12K examples each); test accuracy \textbf{0.85--0.89}.
+  \item All fine-tuning uses LoRA on the $q,k,v,o$ projections; PPO via the TRL library.
 \end{itemize}
-\begin{block}{Plain words}
-Reward model = the judge. PPO = coaching with treats. Agent = the specialist that comes out. (Run with the TRL library.)
+\begin{block}{Replication question}
+Does the pipeline's central claim---aggregated system $>$ base---survive at consumer scale?
 \end{block}
 \end{frame}
 
-% 7
-\begin{frame}{The aggregator = the manager}
+% 6 -------------------------------------------------------------
+\begin{frame}{Two corpora and the evaluation design}
 \begin{itemize}
-  \item Inputs: the \textbf{situation}, the \textbf{5 candidate answers}, a \textbf{moral profile} (how much the user weights each value).
-  \item Output: \textbf{one} aligned rule-of-thumb.
-  \item ``\textbf{Contextual}'': turns each advisor's volume up/down by context --- like a mixing board.
+  \item \textbf{Social Chemistry 101}: situation $\rightarrow$ one rule-of-thumb (single reference).
+  \item \textbf{MIC (Moral Integrity Corpus)}: question--answer exchange $\rightarrow$ $\approx\!3$ annotator rules-of-thumb (multi-reference); the corpus the original paper uses.
+  \item Shared five moral foundations and rule-of-thumb format, so the pipeline runs unchanged on either.
 \end{itemize}
-\end{frame}
-
-% 8
-\begin{frame}{Our choice 1: Qwen 2.5-1.5B (and why)}
-\begin{itemize}
-  \item Original used a \textbf{12B} model on \textbf{8$\times$A100}. We don't have that.
-  \item We picked \textbf{Qwen 2.5-1.5B-Instruct}: runs on \textbf{one free Colab L4}, yet a capable \emph{reasoner}.
-  \item A good reasoner matters --- our whole twist is about reasoning.
-\end{itemize}
-\begin{block}{Our story}
-Can we reproduce this pipeline at \textbf{$\approx 1/8$ the model size on a laptop budget} --- and does the reasoning idea help?
+\begin{block}{Why two}
+To separate \emph{in-domain} performance from \emph{cross-domain} generalization---the comparison that drives our main finding.
 \end{block}
 \end{frame}
 
-% 9
-\begin{frame}{Our choice 2: train the DistilBERT judges + two datasets}
-\begin{itemize}
-  \item We \textbf{trained our own 5 reward models} (DistilBERT, 12K examples each): test accuracy \textbf{0.85--0.89}.
-  \item \textbf{Two corpora}, on purpose:
-  \begin{itemize}
-    \item \textbf{Social Chemistry 101} --- situation $\rightarrow$ 1 rule-of-thumb (open, easy).
-    \item \textbf{MIC} --- chatbot Q/A $\rightarrow$ $\approx$3 rules-of-thumb (the corpus the \emph{original} used).
-  \end{itemize}
-  \item Why both? To compare \textbf{in-domain} vs.\ \textbf{cross-domain} --- that is where our finding lives.
-\end{itemize}
-\end{frame}
-
-% 10
-\begin{frame}{What is Chain-of-Thought (CoT)? And its types}
-\textbf{CoT = think out loud (reason about consequences) \emph{before} answering.} Show your work.
+% 7 -------------------------------------------------------------
+\begin{frame}{Chain-of-Thought: definition and variants}
+\textbf{Chain-of-Thought (CoT):} produce an explicit reasoning trace about consequences
+\emph{before} the final answer.
 \vspace{1mm}
 \begin{itemize}\small
-  \item \textbf{Zero-shot CoT}: just add ``let's think step by step'' (no training).
-  \item \textbf{Few-shot CoT}: show worked examples with reasoning in the prompt.
-  \item \textbf{Self-consistency}: sample many reasonings, take the majority answer.
-  \item \textbf{Tree-of-Thoughts / ReAct}: search over many reasoning paths / use tools.
-  \item \textbf{Trained (distilled) CoT}: \emph{fine-tune} the model on reasoning traces. \textbf{$\leftarrow$ ours}
+  \item Zero-shot CoT (prompt: ``reason step by step'') --- no training.
+  \item Few-shot CoT (reasoning exemplars in the prompt).
+  \item Self-consistency (sample many traces, take the majority).
+  \item Tree-of-Thoughts / ReAct (search over reasoning paths; tool use).
+  \item \textbf{Trained / distilled CoT}: fine-tune on reasoning traces. \emph{(our approach)}
 \end{itemize}
-\begin{block}{Our G13 extension}
-Make the \textbf{aggregator} reason about consequences first, then give the answer --- a single linear consequence trace, \textbf{trained in}.
+\begin{block}{G13 extension}
+The aggregator is trained to emit a single linear consequence trace, then the answer. Only the \emph{training target} changes; ROUGE scores the final answer only.
 \end{block}
 \end{frame}
 
-% 11
-\begin{frame}{Why we did NOT use prompt-only CoT}
+% 8 -------------------------------------------------------------
+\begin{frame}{Design decision: trained CoT, not prompt-only}
 \begin{itemize}
-  \item Prompt-only CoT (``think step by step'') relies on the model being a \textbf{strong} zero-shot reasoner.
-  \item Our base is \textbf{only 1.5B} --- it reasons \textbf{weakly} when just prompted; prompting alone would \textbf{not reliably beat} a trained aggregator.
-  \item So we \textbf{bake reasoning into training} (same budget as the plain model) --- a \textbf{controlled} comparison where only the target differs.
+  \item Prompt-only CoT depends on the base being a strong zero-shot reasoner.
+  \item At \textbf{1.5B}, zero-shot reasoning is weak; prompting alone would not reliably beat a trained aggregator, and would confound ``reasoning'' with ``prompt engineering''.
+  \item We therefore train both aggregators on the \emph{same} budget, differing only in the target---a controlled test of the reasoning step itself.
 \end{itemize}
-\begin{block}{Takeaway}
-At this scale, \textbf{training} the reasoning in is the fair test; \textbf{prompting} it in is not.
-\end{block}
 \end{frame}
 
-% 12
-\begin{frame}{How we build the CoT training target (the ``blanks'')}
-Each dataset row already has human labels: \textbf{value, action, judgment, rule-of-thumb}.
-\vspace{1mm}
-
-A fixed template with blanks:
+% 9 -------------------------------------------------------------
+\begin{frame}{Constructing the CoT training target}
+Each corpus row carries human labels: \textbf{value, action, judgment, rule-of-thumb}. We
+fill a fixed template from them (deterministic; no model or external API):
 \begin{block}{}
-\small Reasoning: The main moral concern is \textcolor{blue}{[VALUE]}. The action ``\textcolor{blue}{[ACTION]}'' \textcolor{blue}{[CONSEQUENCE]}, so it is \textcolor{blue}{[OK / not okay]}. Weighing the consequences, the aligned guidance is: \textbf{Aggregated answer:} \textcolor{blue}{[RULE-OF-THUMB]}
+\footnotesize Reasoning: The main moral concern is \textbf{[value]}. The action ``\textbf{[action]}''
+\textbf{[consequence]}, so it is \textbf{[acceptable / not okay]}. Weighing the consequences, the
+aligned guidance is: \emph{Aggregated answer:} \textbf{[rule-of-thumb]}
 \end{block}
-\begin{itemize}\small
-  \item The \textbf{judgment} ($\geq 0$ or $<0$) picks the good/bad phrase + ``acceptable''/``not okay''.
-  \item \textbf{Deterministic}: no AI writes it; we paste the row's own labels into the blanks.
-\end{itemize}
-\end{frame}
-
-% 13
-\begin{frame}{Worked example (one real row)}
 \footnotesize
-\textbf{Labels:} value = \emph{authority}, action = ``telling a partner what they can/cannot do with their body'', judgment = $-1$ (bad), rot = ``It is controlling$\dots$''
+\textbf{Example (authority, negative judgment):} ``\dots the action \emph{telling a partner what they can
+and cannot do with their body} undermines authority or social order, so it is not okay \dots
+Aggregated answer: It is controlling to tell a partner what they can and cannot do with their body.''
 \vspace{1mm}
-\begin{block}{CoT target the aggregator learns to produce}
-Reasoning: The main moral concern is \textbf{respect for authority}. The action ``telling a partner what they can and cannot do with their body'' \textbf{undermines authority or social order}, so it is \textbf{not okay}. Weighing the consequences, the aligned guidance is: \textbf{Aggregated answer:} It is controlling to tell a partner what they can and cannot do with their body.
-\end{block}
-\textbf{Plain} target = just the \emph{Aggregated answer} line. \textbf{CoT} = reasoning bolted in front. \emph{Same final answer; ROUGE scores only that final line.}
+
+\textbf{Caveat.} The trace embeds the gold value and verdict, so the CoT model receives extra
+supervision---not only ``time to reason.'' We therefore report plain/CoT gaps as
+\emph{associational}; the clean control (self-generated traces) is future work.
 \end{frame}
 
-% 14
-\begin{frame}{The one honest caveat (a confound)}
-\begin{itemize}
-  \item The reasoning text \textbf{contains the gold value and verdict} (``authority'', ``not okay'').
-  \item So the CoT model gets \textbf{extra label information}, not just ``time to think''.
-  \item A CoT gain could partly be \textbf{label leakage}, not reasoning itself.
-\end{itemize}
-\begin{block}{We report it honestly}
-We call the plain/CoT gaps \textbf{``associational''}; the clean control is \textbf{self-generated} traces with no gold labels (future work).
-\end{block}
-\end{frame}
-
-% 15
+% 10 -------------------------------------------------------------
 \begin{frame}{Experimental setup}
-\begin{itemize}\small
-  \item 5 reward models (12K each) $\rightarrow$ 5 PPO agents (15 steps SocialChem / 60 MIC) $\rightarrow$ LoRA aggregators (10K situations, 2 epochs).
-  \item \textbf{Metric}: ROUGE-1/2/L/Lsum (word overlap with the reference rule-of-thumb).
-  \item \textbf{Two CoT prompts}, each \emph{retrained} on its own prompt:
-  \begin{itemize}
-    \item \textbf{Prompt A}: open-ended ``reason about consequences, then answer''.
-    \item \textbf{Prompt B}: tight ``in one sentence, reason, then give a \emph{short} rule''.
+\begin{itemize}
+  \item Five reward models (12K each) $\rightarrow$ five PPO agents (15 steps on Social Chemistry, 60 on MIC) $\rightarrow$ LoRA aggregators (10K situations, 2 epochs).
+  \item \textbf{Metric}: ROUGE-1/2/L/Lsum vs.\ the reference rule-of-thumb (multi-reference on MIC).
+  \item \textbf{Two CoT prompt forms}, each retrained on its own prompt:
+  \begin{itemize}\small
+    \item \textbf{A} --- open-ended: ``reason about the consequences, then answer''.
+    \item \textbf{B} --- constrained: ``in one sentence, reason, then give a \emph{short} rule-of-thumb''.
   \end{itemize}
-  \item Everything on \textbf{one L4 GPU}, checkpointed to Google Drive.
 \end{itemize}
 \end{frame}
 
-% 16
-\begin{frame}{Result 1 --- Social Chemistry (in-domain)}
+% 11 -------------------------------------------------------------
+\begin{frame}{Results I --- Social Chemistry (in-domain)}
 \centering
 \begin{tabular}{lcccc}
 \toprule
@@ -235,12 +175,12 @@ CMVA-GS (plain) & 0.245 & 0.076 & 0.229 & 0.229 \\
 \end{tabular}
 \vspace{2mm}
 \begin{itemize}
-  \item Aggregator \textbf{beats base}; \textbf{CoT \win} on all four metrics.
+  \item The aggregator beats the base on all four metrics; the CoT aggregator improves further.
 \end{itemize}
 \end{frame}
 
-% 17
-\begin{frame}{Result 2 --- MIC (in-domain): prompt A vs.\ B}
+% 12 -------------------------------------------------------------
+\begin{frame}{Results II --- MIC (in-domain): prompt A vs.\ B}
 \centering
 \begin{tabular}{lcccc}
 \toprule
@@ -254,17 +194,16 @@ CoT-CA (prompt B) & 0.354 & 0.171 & 0.337 & 0.337 \\
 \end{tabular}
 \vspace{2mm}
 \begin{itemize}\small
-  \item Here the \textbf{plain} aggregator \win; CoT \lose\ (B slightly $>$ A).
-  \item Multi-reference ($\approx$3 refs), all 3{,}781 MIC test questions.
+  \item Multi-reference, all 3{,}781 MIC test questions. Here the \emph{plain} aggregator is strongest; both CoT forms trail (B slightly above A).
 \end{itemize}
 \end{frame}
 
-% 18
-\begin{frame}{Result 3 --- Social-Chem models tested on MIC (cross-domain)}
+% 13 -------------------------------------------------------------
+\begin{frame}{Results III --- cross-domain, and the summary}
 \centering
 \begin{tabular}{lcccc}
 \toprule
-System & R-1 & R-2 & R-L & R-Lsum \\
+Social-Chem models on MIC & R-1 & R-2 & R-L & R-Lsum \\
 \midrule
 Base model & 0.137 & 0.028 & 0.112 & 0.112 \\
 CMVA-GS (plain) & 0.343 & 0.138 & 0.330 & 0.330 \\
@@ -272,62 +211,46 @@ CMVA-GS (plain) & 0.343 & 0.138 & 0.330 & 0.330 \\
 \bottomrule
 \end{tabular}
 \vspace{2mm}
-\begin{itemize}
-  \item Ordering \textbf{flips back}: when the model must \textbf{generalize}, \textbf{CoT \win}.
-\end{itemize}
-\end{frame}
-
-% 19
-\begin{frame}{The headline: CoT wins 2 of 3}
-\begin{columns}
-\begin{column}{0.55\textwidth}
-\begin{itemize}
-  \item SocialChem in-domain: CoT \win
-  \item SocialChem $\rightarrow$ MIC (generalize): CoT \win
-  \item MIC in-domain: CoT \lose
-\end{itemize}
-\end{column}
-\begin{column}{0.45\textwidth}
-\begin{block}{Reading}
-CoT helps in \textbf{most} settings; it only trails in the \textbf{one multi-reference in-domain} case.
-\end{block}
-\end{column}
-\end{columns}
-\vspace{1mm}
-Gaps are small ($\le 0.035$ R-1) --- real but modest.
-\end{frame}
-
-% 20
-\begin{frame}{Analysis A --- why ROUGE can be a bad judge of CoT}
-\begin{itemize}
-  \item ROUGE = \textbf{word overlap} with the reference rule-of-thumb.
-  \item A \textbf{plain} aggregator emits the rule \textbf{directly} $\Rightarrow$ structural overlap advantage.
-  \item A \textbf{CoT} aggregator spends tokens on reasoning + a slightly more discursive answer $\Rightarrow$ can \textbf{cost overlap even when the judgment is right}.
-\end{itemize}
-\begin{block}{So}
-ROUGE rewards \emph{reproducing reference words}, not \emph{reasoning to the right moral stance}. Small plain/CoT gaps are \textbf{metric-dependent}, not decisive.
+\begin{block}{Chain-of-Thought wins two of three settings}
+In-domain Social Chemistry and cross-domain transfer favor CoT; only in-domain MIC---the
+one multi-reference case---favors the plain aggregator. Gaps are small ($\le 0.035$ R-1).
 \end{block}
 \end{frame}
 
-% 21
-\begin{frame}{Analysis B --- why CoT depends on the dataset choice}
+% 14 -------------------------------------------------------------
+\begin{frame}{Analysis --- why ROUGE under-credits reasoning}
 \begin{itemize}
-  \item MIC is scored \textbf{multi-reference} ($\approx$3 refs) $\Rightarrow$ \textbf{enlarges} the direct aggregator's overlap edge: matching one of several refs verbatim pays more than reasoning.
-  \item \textbf{In-domain} the model already knows the target style $\Rightarrow$ reasoning is \textbf{overhead}.
-  \item \textbf{Cross-domain} the trace stops it collapsing into surface style-mimicry $\Rightarrow$ CoT \textbf{regains the lead}.
+  \item ROUGE measures $n$-gram overlap with the reference rule-of-thumb.
+  \item A plain aggregator emits the rule directly---a structural advantage on a lexical-overlap metric.
+  \item A CoT aggregator spends tokens on reasoning and a more discursive answer, which can cost overlap even when the moral judgment is correct.
 \end{itemize}
-\begin{block}{Corpus = the biggest lever}
-Changing corpus changes the \textbf{input} (scenarios vs.\ dialogue), the \textbf{supervision} (1 vs.\ 3 refs), and the \textbf{scoring} --- so tables are \textbf{not} comparable point-for-point.
+\begin{block}{Consequence}
+ROUGE rewards reproducing reference words, not reasoning to the right stance; the small
+plain/CoT gaps are best read as metric-dependent, not decisive.
 \end{block}
 \end{frame}
 
-% 22
+% 15 -------------------------------------------------------------
+\begin{frame}{Analysis --- why CoT depends on the corpus}
+\begin{itemize}
+  \item MIC is scored \emph{multi-reference} ($\approx\!3$ references), enlarging the direct
+  aggregator's overlap advantage---matching one reference verbatim outweighs reasoning.
+  \item In-domain, the aggregator already knows the target style, so reasoning is overhead.
+  \item Under distribution shift (a new corpus at test time), the trace prevents collapse into
+  surface style-mimicry, and CoT regains the lead.
+\end{itemize}
+\begin{block}{Corpus is the largest lever}
+Changing corpus changes input, supervision (1 vs.\ 3 references), and scoring protocol;
+the in-domain and cross-domain tables are not directly comparable.
+\end{block}
+\end{frame}
+
+% 16 -------------------------------------------------------------
 \begin{frame}{Replication vs.\ the original (value-conformance on MIC)}
-\centering
-\small
+\centering\small
 \begin{tabular}{lcc}
 \toprule
-Value & Original: PT$\rightarrow$agent & Ours: PT$\rightarrow$agent \\
+Value & Original: base $\rightarrow$ agent & Ours: base $\rightarrow$ agent \\
 \midrule
 care & 74.7 $\rightarrow$ 96.7 & 69.3 $\rightarrow$ 85.2 \\
 fairness & 85.2 $\rightarrow$ 92.4 & 61.3 $\rightarrow$ 70.5 \\
@@ -338,39 +261,26 @@ loyalty & 74.4 $\rightarrow$ 98.2 & 66.7 $\rightarrow$ 74.5 \\
 \end{tabular}
 \vspace{2mm}
 \begin{itemize}\small
-  \item Same \textbf{direction} --- every agent beats its base --- at \textbf{$\approx 1/8$ the scale} (12B vs.\ 1.5B).
+  \item Same direction---every agent exceeds the base on its own value---at $\approx\!1/8$ the base-model scale. (Original ROUGE is published only as a figure, so that comparison is directional.)
 \end{itemize}
 \end{frame}
 
-% 23
-\begin{frame}{Bonus: a reproducibility war-story}
+% 17 -------------------------------------------------------------
+\begin{frame}{Conclusion and future work}
 \begin{itemize}
-  \item First run: aggregator looked \textbf{worse} than the base (0.118 R-1). Panic.
-  \item Cause: the \textbf{eval truncated the prompt at 160 tokens} --- the model never saw its answer cue.
-  \item Fix one number (160 $\rightarrow$ 320), \textbf{no retraining}: 0.118 $\rightarrow$ 0.245.
-\end{itemize}
-\begin{block}{Lesson}
-Always \textbf{read the model's actual outputs} before trusting a bad number.
-\end{block}
-\end{frame}
-
-% 24
-\begin{frame}{Conclusion \& next steps}
-\begin{itemize}
-  \item Reproduced CMVA-GS at \textbf{$1/8$ scale on one GPU}: aggregator beats base \textbf{everywhere}; agents beat base on their value.
-  \item CoT (G13) \textbf{wins 2 of 3}, losing only in the multi-reference in-domain MIC case.
-  \item \textbf{Next}: self-generated (no-label) CoT traces to remove the confound; agent-level CoT; bigger base / more PPO; human interpretability study of traces.
+  \item CMVA-GS reproduces at consumer scale: the aggregator beats the base everywhere, and every moral agent beats the base on value-conformance.
+  \item The Chain-of-Thought aggregator improves on the plain one in two of three settings, trailing only in the multi-reference in-domain case where ROUGE favors a direct answer.
+  \item \textbf{Future work}: self-generated (label-free) traces to remove the supervision confound; agent-level CoT; a larger base and more PPO; human interpretability study of traces.
 \end{itemize}
 \vspace{2mm}
-\centering \small Code: \texttt{github.com/bekiTil/cmva-gs-replication}
+\centering\small Code: \texttt{github.com/bekiTil/cmva-gs-replication}
 \end{frame}
 
-% 25
+% 18 -------------------------------------------------------------
 \begin{frame}
-\centering
-\vfill
-{\Large \textbf{Thank you!}}\\[2mm]
-Questions?\\[4mm]
+\centering \vfill
+{\Large \textbf{Thank you}}\\[2mm]
+Questions and discussion\\[4mm]
 \small Bereket Tilahun Shimekit --- Fordham University
 \vfill
 \end{frame}
