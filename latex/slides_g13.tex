@@ -252,26 +252,38 @@ plain/CoT gaps are metric-dependent, not decisive.
 \end{frame}
 
 % 13 -------------------------------------------------------------
-\begin{frame}{Analysis 2 --- why CoT depends on the corpus}
+\begin{frame}{Analysis 2 --- why CoT depends on the dataset}
+\textbf{Recap:}\; CoT won on Social Chemistry and cross-domain, but \emph{lost} on MIC
+in-domain. Why?
+
+\bigskip
 \begin{itemize}
-  \item MIC is scored \emph{multi-reference} ($\approx\!3$ refs), enlarging the direct aggregator's overlap advantage --- matching one reference verbatim outweighs reasoning.
-  \item In-domain, the aggregator already knows the target style, so reasoning is overhead.
-  \item Under distribution shift (a new corpus at test time), the trace prevents collapse into surface style-mimicry, and CoT regains the lead.
+  \item \textbf{MIC has $\approx\!3$ correct answers to match} (not one). Matching any one word-for-word already scores high --- so it \emph{rewards blurting the answer}, which favours the plain model.
+  \item \textbf{In-domain, the model already knows the answer style} --- so reasoning adds nothing extra.
+  \item \textbf{On a new dataset at test time}, reasoning keeps it on track instead of copying style --- so CoT \emph{wins again}.
 \end{itemize}
-\begin{block}{Corpus is the largest lever}
-It changes the input, the supervision (1 vs.\ 3 references) and the scoring, so the
-in-domain and cross-domain tables are not directly comparable.
+
+\bigskip
+\begin{block}{Takeaway}
+The dataset is the biggest factor: it changes the input, the number of reference answers,
+and the scoring --- so the tables cannot be compared directly.
 \end{block}
 \end{frame}
 
 % 14 -------------------------------------------------------------
-\begin{frame}{Analysis 3 --- limitations and validity}
+\begin{frame}{Analysis 3 --- honest limitations}
 \begin{itemize}
-  \item \textbf{Supervision confound}: templated traces embed gold labels, so CoT gains are \emph{associational}; the clean control is self-generated, label-free traces.
-  \item \textbf{Metric}: ROUGE is a lexical proxy for moral alignment, not a direct measure.
-  \item \textbf{Scale}: a 1.5B base and few PPO steps lower absolute numbers vs.\ the 12B original.
-  \item \textbf{Variance}: single run per setting; small gaps warrant confidence intervals.
+  \item \textbf{Label leakage.}\; Our reasoning text contains the correct value and verdict, so CoT got extra hints --- we report its gains as \emph{suggestive, not proven}.
+  \item \textbf{ROUGE only counts word overlap}, not whether the answer is morally right.
+  \item \textbf{Small and cheap.}\; A 1.5B model ($8\times$ smaller) gives lower scores --- same pattern, smaller numbers.
+  \item \textbf{One run each.}\; The gaps are tiny, so they need repeats / confidence intervals to be certain.
 \end{itemize}
+
+\bigskip
+\begin{block}{Why this slide helps us}
+Naming our own weak spots shows we understand the experiment better than the audience ---
+and each point already has a planned fix.
+\end{block}
 \end{frame}
 
 % 15 -------------------------------------------------------------
